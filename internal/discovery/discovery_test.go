@@ -2,13 +2,35 @@ package discovery
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 )
 
+// requireMulticast checks that this machine can send to the multicast group.
+// Hosted CI runners are VMs where the OS-chosen interface often can't send
+// multicast ("write: broken pipe"). On CI the test is skipped; on a developer
+// machine it fails, so a real problem isn't hidden.
+func requireMulticast(t *testing.T, group string) {
+	t.Helper()
+	s, err := newSender(group, Packet{DeviceID: "probe"})
+	if err == nil {
+		defer s.close()
+		err = s.send(KindQuery)
+	}
+	if err == nil {
+		return
+	}
+	if os.Getenv("CI") != "" {
+		t.Skipf("multicast not available on this runner: %v", err)
+	}
+	t.Fatalf("multicast not available: %v", err)
+}
+
 // Real multicast on a private test group, two services in one process.
 func TestServicesSeeEachOther(t *testing.T) {
 	const group = "239.255.0.77:9777"
+	requireMulticast(t, group)
 	ctx := context.Background()
 
 	a, err := Start(ctx, Config{DeviceID: "aaa", Name: "alpha", TCPPort: 9000, Group: group,

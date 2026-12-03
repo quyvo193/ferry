@@ -17,6 +17,9 @@ import (
 	"github.com/quyvo193/ferry/internal/transfer"
 )
 
+// runListen listens for incoming connections and receives files from peers.
+// It also announces this device on the LAN so senders can find it by name.
+//
 // TODO(M4): wrap the listener in TLS and prompt the user to accept offers.
 func runListen(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
