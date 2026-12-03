@@ -39,13 +39,17 @@ An existing file with the same name is never overwritten; the transfer fails ins
 
 ### `ferry peers`
 
-List devices currently announcing themselves on the LAN (waits about 2 seconds).
+List devices currently announcing themselves on the LAN.
 
 ```sh
-ferry peers
+ferry peers --wait 5s
 ```
 
-Output: name, device ID, and `ip:port`.
+| Flag | Default | Meaning |
+|---|---|---|
+| `--wait` | `3s` | How long to listen for devices (e.g. `500ms`, `3s`); must be positive |
+
+Output: one line per device with name, device ID, and `ip:port`, or `no devices found`.
 
 ### `ferry send`
 
