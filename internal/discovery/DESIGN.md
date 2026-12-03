@@ -76,9 +76,15 @@ send   ──► resolver(arg, table snapshot) ─► addr ─► transfer.Sende
 ## Interface selection
 
 The stdlib can't choose the outgoing multicast interface portably, and with `nil` it joins the group on
-whichever interface the OS picks. On hosted CI runners (macOS and Windows VMs) that choice was unusable:
-the send failed with `broken pipe`, or the packet went out one interface while the socket had joined
-on another, so nothing was received. This is why `golang.org/x/net/ipv4` is now a dependency.
+whichever interface the OS picks. On the hosted macOS runner that choice was unusable: the send failed
+with `write: broken pipe`. Choosing the interface explicitly is the standard fix, and it is why
+`golang.org/x/net/ipv4` is now a dependency.
+
+The hosted Windows runner failed too (packets sent, nothing received), but interface selection turned
+out not to be the cause: with both usable interfaces joined and written to without errors, it still
+received nothing, and so did a bare socket pair that used no ferry code, even with the firewall off.
+The real-multicast test is therefore skipped on Windows CI. Discovery has not been verified on a
+real Windows machine yet.
 
 - `interfaces.go`: `usableInterfaces` is a pure filter (up, multicast, not loopback or point-to-point,
   has a non-link-local IPv4 address). It takes an `addrs` function so tests can fake interfaces.
