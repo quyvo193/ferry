@@ -108,7 +108,6 @@ func (s *Service) goRun(f func()) {
 
 // sweep drops expired peers every interval until ctx is cancelled.
 func (s *Service) sweep(ctx context.Context) {
-	// ticker + select on ticker and ctx.Done(); log each expired peer at Debug
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
 
@@ -144,11 +143,8 @@ func (s *Service) Query() error {
 
 // Collect sends a QUERY, waits, and returns the peers seen.
 func (s *Service) Collect(ctx context.Context, wait time.Duration) ([]Peer, error) {
-	// 1. s.Query()
-	// 2. select on a timer(wait) and ctx.Done()
-	// 3. return s.Peers() (with ctx.Err() if cancelled)
 	if err := s.Query(); err != nil {
-		return nil, err
+		slog.Warn("discovery: query failed, listening for announcements only", "err", err)
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()

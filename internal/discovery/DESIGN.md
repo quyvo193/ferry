@@ -69,9 +69,33 @@ send   ──► resolver(arg, table snapshot) ─► addr ─► transfer.Sende
   address reuse (`SO_REUSEADDR` / `SO_REUSEPORT`), which differs on macOS, Linux and Windows. If
   stdlib `ListenMulticastUDP` isn't enough, use `golang.org/x/net/ipv4`.
 - Send and listen on all suitable interfaces (iterate `net.Interfaces()`, skip down, loopback and
-  VPN), not just the default one.
+  VPN), not just the default one. **Implemented**, see "Interface selection" below.
 - Use the packet's source IP as the peer address, never a self-reported IP.
 - Discovery is unauthenticated. Treat it as a hint. M4's TLS pinning is the real check.
+
+## Interface selection
+
+The stdlib can't choose the outgoing multicast interface portably, and with `nil` it joins the group on
+whichever interface the OS picks. On hosted CI runners (macOS and Windows VMs) that choice was unusable:
+the send failed with `broken pipe`, or the packet went out one interface while the socket had joined
+on another, so nothing was received. This is why `golang.org/x/net/ipv4` is now a dependency.
+
+- `interfaces.go`: `usableInterfaces` is a pure filter (up, multicast, not loopback or point-to-point,
+  has a non-link-local IPv4 address). It takes an `addrs` function so tests can fake interfaces.
+  `systemInterfaces` applies it to `net.Interfaces()`.
+- `announce.go`: the sender uses one unconnected UDP socket wrapped in an `ipv4.PacketConn`. For each
+  usable interface it calls `SetMulticastInterface` and writes. A mutex serialises sends, because
+  setting the interface is socket-wide state and the announcer and `Query` run concurrently.
+  Errors are joined; `send` fails only if every interface failed. With no usable interface it writes
+  plainly and lets the OS choose. The interface list is a field (`ifaces`) so tests can replace it.
+- `listen.go`: `ListenMulticastUDP` is kept for the socket (it sets address reuse, which lets `listen`
+  and `peers` share the port). It joins on the first usable interface; `joinGroups` joins the rest and
+  logs and skips failures. If the first interface is refused, it retries with `nil` (OS picks).
+- A `QUERY` that can't be sent is not fatal: `Collect` logs a warning and keeps listening, since
+  devices announce periodically anyway.
+
+Not done: re-joining when interfaces change after startup (the sender already re-reads the list on
+every send; the listener joins once).
 
 ## Exported API sketch
 
