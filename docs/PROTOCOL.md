@@ -97,10 +97,41 @@ TBD: how secondary connections join a transfer, range assignment.
 
 ## 9. Discovery
 
-- Multicast group / port: TBD
-- Interval / TTL: TBD
+Discovery uses IPv4 UDP multicast. It only finds addresses; trust comes from TLS (see §10).
 
-Announcement packet: TBD (magic, version, device ID, name, TCP port, cert fingerprint).
+- Group / port: `239.255.0.1:9000` (`discovery.DefaultGroup`).
+- Announce interval: 2 s, with ±20% jitter so devices don't announce in lockstep.
+- Peer TTL: 3 × interval (6 s). A peer not heard from within the TTL is dropped by a sweep that runs every interval.
+
+### Packet
+
+All integers are big-endian. Strings are a 1-byte length followed by UTF-8 bytes.
+
+| Field | Size | Notes |
+|---|---|---|
+| magic | 4 | ASCII `FRRY` |
+| version | 1 | currently `1` |
+| kind | 1 | `1` ANNOUNCE, `2` QUERY, `3` BYE |
+| device ID | 1 + n | non-empty |
+| name | 1 + n | display name, defaults to the hostname |
+| TCP port | 2 | where the device accepts transfers |
+| fingerprint | 1 + n | certificate fingerprint; empty until M4 |
+
+Limits: the whole packet is at most 512 bytes, each string at most 255 bytes, and strings must be valid UTF-8 without control characters (below 0x20, or 0x7f). A decoder rejects bad magic, an unknown version or kind, truncated data, trailing bytes and oversized packets. It never panics on garbage; the decoder is fuzzed.
+
+### Behaviour
+
+- **ANNOUNCE:** sent immediately on start, then every interval. The receiver upserts a peer keyed by device ID. An ANNOUNCE with TCP port `0` is ignored.
+- **QUERY:** sent by `peers` and `send`. Every announcing device answers with an immediate ANNOUNCE, so results arrive in about a second instead of one interval.
+- **BYE:** sent on clean shutdown (Ctrl-C). Receivers remove the peer at once instead of waiting for the TTL.
+- **Own packets:** a device ignores packets carrying its own device ID.
+- **Peer address:** the packet's source IP plus the advertised TCP port. An IP written inside a packet is never trusted.
+- **Resolving a target:** a literal `ip:port` is used as is; otherwise an exact name (case-insensitive), then a device-ID prefix. Several matches are an error that lists the candidates.
+
+### Known limits
+
+- The OS picks the network interface for sending and joining the group, so a machine with several active interfaces may announce on the wrong one.
+- Networks that block multicast (some guest Wi-Fi, client isolation) will show no peers; use `ferry send <ip:port>` there.
 
 ## 10. Security
 

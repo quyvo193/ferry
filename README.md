@@ -5,7 +5,10 @@ Send files and folders directly between devices on the same Wi-Fi/LAN. No cloud,
 Devices find each other automatically and transfer over an encrypted peer-to-peer connection.
 The goal is speed (saturate the local network) and learning how it all works underneath.
 
-> **Status: early development.** Nothing works yet. See the [roadmap](#roadmap).
+> **Status: early development.** Single-file transfers and LAN discovery work:
+> `ferry listen`, `ferry peers` and `ferry send <name> <file>`. Transfers are **not encrypted**
+> and there is no receiver approval yet, so only use it on networks you trust.
+> See the [CLI guide](cmd/ferry/README.md) and the [roadmap](#roadmap).
 
 ## Features (planned for v1)
 
