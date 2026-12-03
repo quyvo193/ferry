@@ -2,9 +2,8 @@ package discovery
 
 import (
 	"context"
-	"log/slog"
-	"net"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -33,11 +32,13 @@ func requireMulticast(t *testing.T, group string) {
 func TestServicesSeeEachOther(t *testing.T) {
 	const group = "239.255.0.77:9777"
 	requireMulticast(t, group)
-
-	// TEMPORARY diagnostics for the Windows CI failure: show join and send
-	// details, and dump the interfaces on failure. Remove once it passes.
-	old := slog.SetLogLoggerLevel(slog.LevelDebug)
-	defer slog.SetLogLoggerLevel(old)
+	if runtime.GOOS == "windows" && os.Getenv("CI") != "" {
+		// On the hosted Windows runner packets are sent and the group is joined
+		// without errors on every usable interface, yet nothing is ever received,
+		// even by a bare socket pair that uses no ferry code (and with the
+		// firewall off). Verify on a real Windows machine instead.
+		t.Skip("hosted Windows runners don't deliver multicast to local sockets")
+	}
 
 	ctx := context.Background()
 
@@ -66,15 +67,6 @@ func TestServicesSeeEachOther(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if len(peers) != 1 || peers[0].DeviceID != "aaa" || peers[0].Name != "alpha" || peers[0].Addr.Port != 9000 {
-		all, _ := net.Interfaces()
-		for _, ifi := range all {
-			as, _ := ifi.Addrs()
-			t.Logf("iface %-24s idx=%d flags=%v addrs=%v", ifi.Name, ifi.Index, ifi.Flags, as)
-		}
-		usable, _ := systemInterfaces()
-		for _, ifi := range usable {
-			t.Logf("usable: %s (idx %d)", ifi.Name, ifi.Index)
-		}
 		t.Fatalf("peers = %+v", peers)
 	}
 	t.Logf("b sees %s at %s", peers[0].Name, peers[0].Addr)

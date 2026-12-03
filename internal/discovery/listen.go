@@ -74,6 +74,7 @@ func (l *listener) run(ctx context.Context) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
+		slog.Debug("discovery: recv", "from", src, "bytes", n)
 		p, err := Decode(buf[:n])
 		if err != nil {
 			slog.Debug("discovery: drop packet", "from", src, "err", err)

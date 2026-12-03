@@ -114,6 +114,10 @@ Sending to a raw `127.0.0.1:6767` works without the `HOME` trick.
   machines are on the same Wi-Fi/LAN, and that your router does not isolate clients
   (guest networks often do). On macOS, allow your terminal under
   System Settings > Privacy & Security > Local Network.
+- **Windows:** when `ferry listen` first runs, Windows asks whether to allow it on the network;
+  choose Allow (private networks), or other devices will not see you. Discovery has not been
+  verified on a real Windows machine yet, so tell us if `peers` stays empty; `ferry send <ip:port>`
+  works without discovery.
 - **`flag provided but not defined`:** rebuild with `make build`; the binary is older than the source.
 - **`already exists`:** a file with that name is already in the receiver's `--dir`.
 - **Discovery uses UDP multicast** on `239.255.0.1:9000`; the transfer itself uses TCP on the listen port.
