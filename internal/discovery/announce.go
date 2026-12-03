@@ -2,33 +2,51 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"sync"
 	"time"
+
+	"golang.org/x/net/ipv4"
 )
 
 // ---- sender: writes packets to the group ----
 
 type sender struct {
-	conn *net.UDPConn
-	pkt  Packet // template: ID, name, port, fingerprint. Kind is set per send.
+	conn   *net.UDPConn
+	pc     *ipv4.PacketConn // nil unless the destination is multicast
+	dst    *net.UDPAddr
+	pkt    Packet
+	ifaces func() ([]net.Interface, error)
+	mu     sync.Mutex
 }
 
-// newSender resolves group (e.g. "239.255.0.1:9000") and dials it.
+// newSender resolves group (e.g. "239.255.0.1:9000") and opens a socket to send from.
 func newSender(group string, pkt Packet) (*sender, error) {
-	addr, err := net.ResolveUDPAddr("udp4", group)
+	dst, err := net.ResolveUDPAddr("udp4", group)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.DialUDP("udp4", nil, addr)
+	conn, err := net.ListenUDP("udp4", nil)
 	if err != nil {
 		return nil, err
 	}
-	return &sender{conn: conn, pkt: pkt}, nil
+	s := &sender{conn: conn, dst: dst, pkt: pkt, ifaces: systemInterfaces}
+	if dst.IP.IsMulticast() {
+		s.pc = ipv4.NewPacketConn(conn)
+		if err := s.pc.SetMulticastLoopback(true); err != nil {
+			conn.Close()
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
-// send encodes one packet of the given kind and writes it.
+// send encodes one packet of the given kind and writes it. To a multicast
+// group it writes once per usable interface and succeeds if at least one write
+// worked; with no usable interface it lets the OS choose.
 func (s *sender) send(kind Kind) error {
 	p := s.pkt
 	p.Kind = kind
@@ -37,11 +55,36 @@ func (s *sender) send(kind Kind) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.conn.Write(b)
-	if err != nil {
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.pc == nil {
+		_, err = s.conn.WriteToUDP(b, s.dst)
 		return err
 	}
-	return nil
+	ifs, err := s.ifaces()
+	if err != nil || len(ifs) == 0 {
+		_, err = s.conn.WriteToUDP(b, s.dst)
+		return err
+	}
+	var errs []error
+	sent := false
+	for i := range ifs {
+		if err := s.pc.SetMulticastInterface(&ifs[i]); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if _, err := s.pc.WriteTo(b, nil, s.dst); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		sent = true
+	}
+	if sent {
+		return nil
+	}
+	return errors.Join(errs...)
 }
 
 func (s *sender) close() error {

@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"golang.org/x/net/ipv4"
 )
 
 type listener struct {
@@ -16,18 +18,44 @@ type listener struct {
 	kick  func() // asks the announcer to send now; nil for query-only clients
 }
 
-// newListener joins the multicast group and returns a listener.
+// newListener opens the discovery socket and joins the multicast group on every
+// usable interface (see usableInterfaces). The first interface is joined by
+// ListenMulticastUDP, which also sets address reuse so listen and peers can
+// share the port; the rest are joined by joinGroups, where a failure is only
+// logged. If no interface qualifies, or the first one refuses, it falls back to
+// letting the OS choose.
 func newListener(group, self string, table *Table, kick func()) (*listener, error) {
 	addr, err := net.ResolveUDPAddr("udp4", group)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.ListenMulticastUDP("udp4", nil, addr)
+	ifs, err := systemInterfaces()
+	if err != nil {
+		slog.Warn("discovery: failed to list interfaces", "err", err)
+		ifs = nil // let OS pick the interface
+	}
+
+	var first *net.Interface
+	if len(ifs) > 0 {
+		first = &ifs[0]
+	}
+	conn, err := net.ListenMulticastUDP("udp4", first, addr)
+	if err != nil && first != nil {
+		conn, err = net.ListenMulticastUDP("udp4", nil, addr)
+		ifs = nil
+	}
 	if err != nil {
 		return nil, err
 	}
+	var names []string
+	if len(ifs) > 0 {
+		names = append(names, ifs[0].Name)
+	}
+	if len(ifs) > 1 {
+		names = append(names, joinGroups(conn, ifs[1:], addr.IP)...)
+	}
+	slog.Debug("discovery: joined group", "interfaces", names)
 	return &listener{conn: conn, self: self, table: table, kick: kick}, nil
-
 }
 
 // run reads packets until ctx is cancelled.
@@ -81,6 +109,19 @@ func (l *listener) handle(srcIP netip.Addr, p Packet) {
 
 }
 
-func (l *listener) close() error {
-	return l.conn.Close()
+// joinGroups joins the multicast group on each interface and returns the names
+// of those that succeeded. Failures are logged and skipped: the listener already
+// works if the first join did.
+func joinGroups(conn *net.UDPConn, ifs []net.Interface, group net.IP) []string {
+	pc := ipv4.NewPacketConn(conn)
+	var joined []string
+	for i := range ifs {
+		err := pc.JoinGroup(&ifs[i], &net.UDPAddr{IP: group})
+		if err != nil {
+			slog.Debug("discovery: failed to join group", "interface", ifs[i].Name, "err", err)
+			continue
+		}
+		joined = append(joined, ifs[i].Name)
+	}
+	return joined
 }

@@ -2,6 +2,9 @@ package discovery
 
 import "net"
 
+// usableInterfaces returns the interfaces to send and receive multicast on:
+// up, multicast-capable, not loopback or point-to-point, and with a non-link-local
+// IPv4 address. addrs is a parameter so tests can fake it. Order is preserved.
 func usableInterfaces(ifs []net.Interface, addrs func(net.Interface) ([]net.Addr, error)) []net.Interface {
 	var out []net.Interface
 	for _, ifi := range ifs {
@@ -38,6 +41,7 @@ func hasIPv4(addrs []net.Addr) bool {
 	return false
 }
 
+// systemInterfaces lists this machine's usable interfaces (see usableInterfaces).
 func systemInterfaces() ([]net.Interface, error) {
 	all, err := net.Interfaces()
 	if err != nil {

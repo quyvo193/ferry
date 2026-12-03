@@ -128,9 +128,18 @@ Limits: the whole packet is at most 512 bytes, each string at most 255 bytes, an
 - **Peer address:** the packet's source IP plus the advertised TCP port. An IP written inside a packet is never trusted.
 - **Resolving a target:** a literal `ip:port` is used as is; otherwise an exact name (case-insensitive), then a device-ID prefix. Several matches are an error that lists the candidates.
 
+### Interfaces
+
+A device does not rely on the OS to pick a network interface. It uses every *usable* interface: up, multicast-capable, not loopback, not point-to-point (VPN tunnels), and with at least one non-link-local IPv4 address.
+
+- **Sending:** every packet is written once per usable interface. The list is re-read on each send, so an interface that appears or disappears (Wi-Fi reconnecting, a VPN) is picked up on the next announcement. A send counts as successful if at least one interface worked. Multicast loopback is on, so two processes on the same host see each other.
+- **Receiving:** the socket joins the group on every usable interface, once, when discovery starts.
+- **Fallback:** if no interface qualifies, or the list can't be read, the OS chooses the interface, as a plain UDP socket would.
+
 ### Known limits
 
-- The OS picks the network interface for sending and joining the group, so a machine with several active interfaces may announce on the wrong one.
+- Interfaces are joined for receiving only at startup. An interface that comes up after `ferry listen` started is used for sending but is not joined until it restarts.
+- A peer on several shared networks may be heard on more than one interface. The packets are identical and the peer table is keyed by device ID, so this only means duplicates; its address is the source IP of the most recent packet.
 - Networks that block multicast (some guest Wi-Fi, client isolation) will show no peers; use `ferry send <ip:port>` there.
 
 ## 10. Security
