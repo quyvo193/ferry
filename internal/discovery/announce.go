@@ -72,10 +72,12 @@ func (s *sender) send(kind Kind) error {
 	sent := false
 	for i := range ifs {
 		if err := s.pc.SetMulticastInterface(&ifs[i]); err != nil {
+			slog.Debug("discovery: set multicast interface", "interface", ifs[i].Name, "err", err)
 			errs = append(errs, err)
 			continue
 		}
 		if _, err := s.pc.WriteTo(b, nil, s.dst); err != nil {
+			slog.Debug("discovery: multicast write", "interface", ifs[i].Name, "err", err)
 			errs = append(errs, err)
 			continue
 		}
