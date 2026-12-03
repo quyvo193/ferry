@@ -29,6 +29,13 @@ jobs:
         if: runner.os != 'Windows'
         run: go test -race ./...
 
+      # TEMPORARY experiment: hosted Windows runners seem to drop looped-back
+      # multicast, possibly because the firewall has no rule for the test binary.
+      # The runner is a throwaway VM. Keep or remove depending on the result.
+      - name: allow multicast loopback (firewall off)
+        if: runner.os == 'Windows'
+        run: netsh advfirewall set allprofiles state off
+
       - name: test
         if: runner.os == 'Windows'
         run: go test ./...
