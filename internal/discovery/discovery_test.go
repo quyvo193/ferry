@@ -2,6 +2,8 @@ package discovery
 
 import (
 	"context"
+	"log/slog"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -31,6 +33,12 @@ func requireMulticast(t *testing.T, group string) {
 func TestServicesSeeEachOther(t *testing.T) {
 	const group = "239.255.0.77:9777"
 	requireMulticast(t, group)
+
+	// TEMPORARY diagnostics for the Windows CI failure: show join and send
+	// details, and dump the interfaces on failure. Remove once it passes.
+	old := slog.SetLogLoggerLevel(slog.LevelDebug)
+	defer slog.SetLogLoggerLevel(old)
+
 	ctx := context.Background()
 
 	a, err := Start(ctx, Config{DeviceID: "aaa", Name: "alpha", TCPPort: 9000, Group: group,
@@ -58,6 +66,15 @@ func TestServicesSeeEachOther(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if len(peers) != 1 || peers[0].DeviceID != "aaa" || peers[0].Name != "alpha" || peers[0].Addr.Port != 9000 {
+		all, _ := net.Interfaces()
+		for _, ifi := range all {
+			as, _ := ifi.Addrs()
+			t.Logf("iface %-24s idx=%d flags=%v addrs=%v", ifi.Name, ifi.Index, ifi.Flags, as)
+		}
+		usable, _ := systemInterfaces()
+		for _, ifi := range usable {
+			t.Logf("usable: %s (idx %d)", ifi.Name, ifi.Index)
+		}
 		t.Fatalf("peers = %+v", peers)
 	}
 	t.Logf("b sees %s at %s", peers[0].Name, peers[0].Addr)
