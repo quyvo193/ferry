@@ -96,3 +96,17 @@ func TestStopIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCollectSurvivesQueryFailure(t *testing.T) {
+	s, err := Start(context.Background(), Config{DeviceID: "x", Group: "239.255.0.77:9779"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+
+	s.sender.close() // makes every later send fail
+
+	if _, err := s.Collect(context.Background(), 100*time.Millisecond); err != nil {
+		t.Fatalf("Collect should not fail when the query can't be sent: %v", err)
+	}
+}
