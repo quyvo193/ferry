@@ -24,9 +24,16 @@ func TestServicesSeeEachOther(t *testing.T) {
 	}
 	defer b.Stop()
 
-	peers, err := b.Collect(ctx, 500*time.Millisecond)
-	if err != nil {
+	if err := b.Query(); err != nil {
 		t.Fatal(err)
+	}
+	var peers []Peer
+	found := time.Now().Add(5 * time.Second)
+	for time.Now().Before(found) {
+		if peers = b.Peers(); len(peers) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if len(peers) != 1 || peers[0].DeviceID != "aaa" || peers[0].Name != "alpha" || peers[0].Addr.Port != 9000 {
 		t.Fatalf("peers = %+v", peers)
