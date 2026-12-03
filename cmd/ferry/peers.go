@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"time"
 
@@ -10,7 +12,25 @@ import (
 	"github.com/quyvo193/ferry/internal/identity"
 )
 
+// runPeers listens for discovery announcements for a short time and prints
+// the devices it found.
 func runPeers(args []string) error {
+	fs := flag.NewFlagSet("peers", flag.ContinueOnError)
+	wait := fs.Duration("wait", 3*time.Second, "how long to listen for devices")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if *wait <= 0 {
+		return fmt.Errorf("invalid wait %s", *wait)
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+
 	id, err := identity.LoadOrCreateID()
 	if err != nil {
 		return err
@@ -27,7 +47,7 @@ func runPeers(args []string) error {
 	}
 	defer svc.Stop()
 
-	peers, err := svc.Collect(context.Background(), 2*time.Second)
+	peers, err := svc.Collect(context.Background(), *wait)
 	if err != nil {
 		return err
 	}
