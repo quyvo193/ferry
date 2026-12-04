@@ -14,7 +14,7 @@ var (
 
 const (
 	HeaderSize     = 5
-	MaxPayloadSize = 64 << 10
+	MaxPayloadSize = 2 << 20
 )
 
 type Writer struct {
