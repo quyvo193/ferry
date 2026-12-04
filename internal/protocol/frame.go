@@ -14,7 +14,7 @@ var (
 
 const (
 	HeaderSize     = 5
-	MaxPayloadSize = 64 << 10
+	MaxPayloadSize = 2 << 20
 )
 
 type Writer struct {
@@ -28,14 +28,14 @@ func NewWriter(w io.Writer) *Writer {
 	}
 }
 
-func (fw *Writer) Write(typ byte, payload []byte) error {
+func (fw *Writer) Write(typ MsgType, payload []byte) error {
 	if len(payload) > MaxPayloadSize {
 		return fmt.Errorf("%w: %d bytes", ErrFrameTooLarge, len(payload))
 	}
 
 	// write payload size to header
 	binary.BigEndian.PutUint32(fw.hdr[0:4], uint32(len(payload)))
-	fw.hdr[4] = typ
+	fw.hdr[4] = byte(typ)
 
 	// write header
 	if _, err := fw.bw.Write(fw.hdr[:]); err != nil {
@@ -59,7 +59,7 @@ func NewReader(r io.Reader) *Reader {
 	return &Reader{br: bufio.NewReaderSize(r, MaxPayloadSize)}
 }
 
-func (fr *Reader) Read() (typ byte, payload []byte, err error) {
+func (fr *Reader) Read() (typ MsgType, payload []byte, err error) {
 	if _, err := io.ReadFull(fr.br, fr.hdr[:]); err != nil {
 		return 0, nil, err
 	}
@@ -81,5 +81,5 @@ func (fr *Reader) Read() (typ byte, payload []byte, err error) {
 		return 0, nil, err
 	}
 
-	return fr.hdr[4], payload, nil
+	return MsgType(fr.hdr[4]), payload, nil
 }

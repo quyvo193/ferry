@@ -1,0 +1,257 @@
+package protocol
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+)
+
+var ErrShortMessage = errors.New("protocol: message too short")
+var ErrTrailingBytes = errors.New("protocol: trailing bytes after message")
+var ErrStringTooLong = errors.New("protocol: string too long")
+var ErrBadMagic = errors.New("protocol: bad magic")
+var ErrOfferTooLarge = errors.New("protocol: offer too large")
+var ErrPathTooLong = errors.New("protocol: path too long")
+var ErrBadKind = errors.New("protocol: invalid entry kind")
+var ErrEmptyPath = errors.New("protocol: empty path")
+var ErrBadMode = errors.New("protocol: invalid mode bits")
+
+type MsgType byte
+
+type decoder struct {
+	b   []byte
+	err error
+}
+
+type Hello struct {
+	Version  uint16
+	DeviceID string
+	Name     string
+}
+
+type Kind byte
+
+const (
+	KindFile Kind = 1
+	KindDir  Kind = 2
+)
+
+type Entry struct {
+	Path string // relative, always forward slashes on the wire
+	Kind Kind
+	Size uint64 // 0 for directories
+	Mode uint32 // permission bits (e.g. 0644); ignored on Windows
+}
+
+type Offer struct {
+	Entries []Entry
+}
+
+const (
+	TypeHello  MsgType = 1
+	TypeOffer  MsgType = 2
+	TypeAccept MsgType = 3
+	TypeReject MsgType = 4
+	TypeData   MsgType = 5
+	TypeDone   MsgType = 6
+	TypeError  MsgType = 7
+)
+
+const helloMagic = "FRRY"
+const MaxPathLen = 4096
+const minEntrySize = 15
+const modeMask = 0o777
+
+func (d *decoder) u8() uint8 {
+	if d.err != nil {
+		return 0
+	}
+	if len(d.b) < 1 {
+		d.err = ErrShortMessage
+		return 0
+	}
+	v := d.b[0]
+	d.b = d.b[1:]
+	return v
+}
+
+func (d *decoder) u16() uint16 {
+	if d.err != nil {
+		return 0
+	}
+	if len(d.b) < 2 {
+		d.err = ErrShortMessage
+		return 0
+	}
+	v := binary.BigEndian.Uint16(d.b[:2])
+	d.b = d.b[2:]
+	return v
+}
+
+func (d *decoder) u32() uint32 {
+	if d.err != nil {
+		return 0
+	}
+	if len(d.b) < 4 {
+		d.err = ErrShortMessage
+		return 0
+	}
+	v := binary.BigEndian.Uint32(d.b[:4])
+	d.b = d.b[4:]
+	return v
+}
+
+func (d *decoder) u64() uint64 {
+	if d.err != nil {
+		return 0
+	}
+	if len(d.b) < 8 {
+		d.err = ErrShortMessage
+		return 0
+	}
+	v := binary.BigEndian.Uint64(d.b[:8])
+	d.b = d.b[8:]
+	return v
+}
+
+func (d *decoder) str() string {
+	if d.err != nil {
+		return ""
+	}
+	if len(d.b) < 2 {
+		d.err = ErrShortMessage
+		return ""
+	}
+	n := int(binary.BigEndian.Uint16(d.b[:2]))
+	d.b = d.b[2:]
+	if len(d.b) < n {
+		d.err = ErrShortMessage
+		return ""
+	}
+	s := string(d.b[:n])
+	d.b = d.b[n:]
+	return s
+}
+
+func (d *decoder) finish() error {
+	if d.err != nil {
+		return d.err
+	}
+	if len(d.b) > 0 {
+		return ErrTrailingBytes
+	}
+	return nil
+}
+
+func appendString(b []byte, s string) ([]byte, error) {
+	if len(s) > math.MaxUint16 {
+		return nil, fmt.Errorf("%w: %d bytes", ErrStringTooLong, len(s))
+	}
+	b = binary.BigEndian.AppendUint16(b, uint16(len(s)))
+	return append(b, s...), nil
+}
+
+func (h Hello) Marshal() ([]byte, error) {
+	b := make([]byte, 0, len(helloMagic)+2+len(h.DeviceID)+len(h.Name)+4)
+	b = append(b, helloMagic...)
+	b = binary.BigEndian.AppendUint16(b, h.Version)
+	b, err := appendString(b, h.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	b, err = appendString(b, h.Name)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func UnmarshalHello(b []byte) (Hello, error) {
+	if len(b) < len(helloMagic) {
+		return Hello{}, ErrShortMessage
+	}
+	if string(b[:len(helloMagic)]) != helloMagic {
+		return Hello{}, ErrBadMagic
+	}
+	d := decoder{b: b[len(helloMagic):]}
+	h := Hello{
+		Version:  d.u16(),
+		DeviceID: d.str(),
+		Name:     d.str(),
+	}
+	if err := d.finish(); err != nil {
+		return Hello{}, err
+	}
+	return h, nil
+}
+
+func (o Offer) Marshal() ([]byte, error) {
+	b := make([]byte, 0, 4+len(o.Entries)*40) // capacity guess: avoids regrowing; length starts at 0
+	b = binary.BigEndian.AppendUint32(b, uint32(len(o.Entries)))
+
+	for i, e := range o.Entries {
+		if e.Path == "" {
+			return nil, fmt.Errorf("entry %d: %w", i, ErrEmptyPath)
+		}
+		if len(e.Path) > MaxPathLen {
+			return nil, fmt.Errorf("entry %d: %w", i, ErrPathTooLong)
+		}
+		if e.Kind != KindFile && e.Kind != KindDir {
+			return nil, fmt.Errorf("entry %d: %w", i, ErrBadKind)
+		}
+		if e.Mode&^modeMask != 0 {
+			return nil, fmt.Errorf("entry %d: %w", i, ErrBadMode)
+		}
+		var err error
+		b, err = appendString(b, e.Path)
+		if err != nil {
+			return nil, err
+		}
+		b = append(b, byte(e.Kind))
+		b = binary.BigEndian.AppendUint64(b, e.Size)
+		b = binary.BigEndian.AppendUint32(b, e.Mode)
+	}
+	if len(b) > MaxPayloadSize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrOfferTooLarge, len(b))
+	}
+	return b, nil
+}
+
+func UnmarshalOffer(b []byte) (Offer, error) {
+	d := decoder{b: b}
+	n := d.u32()
+	if d.err != nil {
+		return Offer{}, d.err
+	}
+	if uint64(n) > uint64(len(d.b))/minEntrySize {
+		return Offer{}, fmt.Errorf("%w: %d entries, %d bytes", ErrShortMessage, n, len(d.b))
+	}
+	o := Offer{Entries: make([]Entry, n)}
+	for i := range o.Entries {
+		e := &o.Entries[i]
+		e.Path = d.str()
+		e.Kind = Kind(d.u8())
+		e.Size = d.u64()
+		e.Mode = d.u32()
+		if d.err != nil {
+			return Offer{}, fmt.Errorf("entry %d: %w", i, d.err)
+		}
+		if e.Path == "" {
+			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrEmptyPath)
+		}
+		if len(e.Path) > MaxPathLen {
+			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrPathTooLong)
+		}
+		if e.Kind != KindFile && e.Kind != KindDir {
+			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrBadKind)
+		}
+		if e.Mode&^modeMask != 0 {
+			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrBadMode)
+		}
+	}
+	if err := d.finish(); err != nil {
+		return Offer{}, err
+	}
+	return o, nil
+}
