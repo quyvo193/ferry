@@ -19,10 +19,10 @@ func announce(id, name string, port uint16) Packet {
 
 func TestHandle(t *testing.T) {
 	tests := []struct {
-		name      string
-		steps     []step
-		wantPeers map[string]string // device ID -> "ip:port"
-		wantKicks int
+		name          string
+		steps         []step
+		wantPeers     map[string]string // device ID -> "ip:port"
+		wantAnnounces int
 	}{
 		{
 			name:      "announce adds a peer at source ip plus packet port",
@@ -61,13 +61,13 @@ func TestHandle(t *testing.T) {
 			wantPeers: map[string]string{"abc": "192.168.1.5:9000", "def": "192.168.1.6:9001"},
 		},
 		{
-			name:      "query kicks the announcer and adds no peer",
-			steps:     []step{{"192.168.1.5", Packet{Kind: KindQuery, DeviceID: "abc"}}},
-			wantPeers: map[string]string{},
-			wantKicks: 1,
+			name:          "query triggers an announce and adds no peer",
+			steps:         []step{{"192.168.1.5", Packet{Kind: KindQuery, DeviceID: "abc"}}},
+			wantPeers:     map[string]string{},
+			wantAnnounces: 1,
 		},
 		{
-			name:      "own query does not kick",
+			name:      "own query does not trigger an announce",
 			steps:     []step{{"192.168.1.5", Packet{Kind: KindQuery, DeviceID: "me"}}},
 			wantPeers: map[string]string{},
 		},
@@ -94,11 +94,11 @@ func TestHandle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			kicks := 0
+			announces := 0
 			l := &listener{
-				self:  "me",
-				table: NewTable(time.Minute, nil),
-				kick:  func() { kicks++ },
+				self:        "me",
+				table:       NewTable(time.Minute, nil),
+				announceNow: func() { announces++ },
 			}
 
 			for _, s := range tc.steps {
@@ -112,8 +112,8 @@ func TestHandle(t *testing.T) {
 			if !maps.Equal(got, tc.wantPeers) {
 				t.Fatalf("peers = %v, want %v", got, tc.wantPeers)
 			}
-			if kicks != tc.wantKicks {
-				t.Fatalf("kicks = %d, want %d", kicks, tc.wantKicks)
+			if announces != tc.wantAnnounces {
+				t.Fatalf("announces = %d, want %d", announces, tc.wantAnnounces)
 			}
 		})
 	}
@@ -131,9 +131,9 @@ func TestHandleStoresNameAndFingerprint(t *testing.T) {
 	}
 }
 
-// A query-only client (like `ferry peers`) has no announcer to kick.
+// A query-only client (like `ferry peers`) has no announcer to trigger.
 func TestHandleQueryWithNilKick(t *testing.T) {
-	l := &listener{self: "me", table: NewTable(time.Minute, nil)} // kick is nil
+	l := &listener{self: "me", table: NewTable(time.Minute, nil)} // announceNow is nil
 
 	l.handle(netip.MustParseAddr("192.168.1.5"), Packet{Kind: KindQuery, DeviceID: "abc"})
 }

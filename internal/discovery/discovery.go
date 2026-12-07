@@ -70,12 +70,12 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		return nil, fmt.Errorf("discovery: create sender: %w", err)
 	}
 	var ann *announcer
-	var kick func()
+	var announceNow func()
 	if cfg.Announce {
 		ann = newAnnouncer(snd, cfg.Interval)
-		kick = ann.requestNow
+		announceNow = ann.announceNow
 	}
-	lis, err := newListener(cfg.Group, cfg.DeviceID, table, kick)
+	lis, err := newListener(cfg.Group, cfg.DeviceID, table, announceNow)
 	if err != nil {
 		snd.close()
 		return nil, fmt.Errorf("discovery: create listener: %w", err)
