@@ -12,10 +12,10 @@ import (
 )
 
 type listener struct {
-	conn  *net.UDPConn
-	self  string // our own device ID
-	table *Table
-	kick  func() // asks the announcer to send now; nil for query-only clients
+	conn        *net.UDPConn
+	self        string // our own device ID
+	table       *Table
+	announceNow func() // asks the announcer to send now; nil for query-only clients
 }
 
 // newListener opens the discovery socket and joins the multicast group on every
@@ -24,7 +24,7 @@ type listener struct {
 // share the port; the rest are joined by joinGroups, where a failure is only
 // logged. If no interface qualifies, or the first one refuses, it falls back to
 // letting the OS choose.
-func newListener(group, self string, table *Table, kick func()) (*listener, error) {
+func newListener(group, self string, table *Table, announceNow func()) (*listener, error) {
 	addr, err := net.ResolveUDPAddr("udp4", group)
 	if err != nil {
 		return nil, err
@@ -55,7 +55,7 @@ func newListener(group, self string, table *Table, kick func()) (*listener, erro
 		names = append(names, joinGroups(conn, ifs[1:], addr.IP)...)
 	}
 	slog.Debug("discovery: joined group", "interfaces", names)
-	return &listener{conn: conn, self: self, table: table, kick: kick}, nil
+	return &listener{conn: conn, self: self, table: table, announceNow: announceNow}, nil
 }
 
 // run reads packets until ctx is cancelled.
@@ -101,18 +101,14 @@ func (l *listener) handle(srcIP netip.Addr, p Packet) {
 			Fingerprint: p.Fingerprint,
 		})
 	case KindQuery:
-		if l.kick != nil {
-			l.kick()
+		if l.announceNow != nil {
+			l.announceNow()
 		}
 	case KindBye:
 		l.table.Remove(p.DeviceID)
 	}
-
 }
 
-// joinGroups joins the multicast group on each interface and returns the names
-// of those that succeeded. Failures are logged and skipped: the listener already
-// works if the first join did.
 func joinGroups(conn *net.UDPConn, ifs []net.Interface, group net.IP) []string {
 	pc := ipv4.NewPacketConn(conn)
 	var joined []string

@@ -91,8 +91,8 @@ func TestAnnouncerRequestNow(t *testing.T) {
 	go a.run(ctx)
 
 	readPacket(t, rx) // the immediate announce
-	a.requestNow()
+	a.announceNow()
 	if p := readPacket(t, rx); p.Kind != KindAnnounce {
-		t.Fatalf("got %+v, want an announce triggered by requestNow", p)
+		t.Fatalf("got %+v, want an announce triggered by announceNow", p)
 	}
 }

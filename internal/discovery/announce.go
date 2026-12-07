@@ -90,32 +90,27 @@ func (s *sender) send(kind Kind) error {
 }
 
 func (s *sender) close() error {
-	// close the connection
 	return s.conn.Close()
 }
-
-// ---- announcer: periodic ANNOUNCE, BYE on exit ----
 
 type announcer struct {
 	s        *sender
 	interval time.Duration
-	kick     chan struct{} // buffered, size 1: "announce now"
+	now      chan struct{}
 }
 
 func newAnnouncer(s *sender, interval time.Duration) *announcer {
-	// make the kick channel with capacity 1
 	return &announcer{
 		s:        s,
 		interval: interval,
-		kick:     make(chan struct{}, 1),
+		now:      make(chan struct{}, 1),
 	}
 }
 
-// requestNow asks run to announce immediately. Must never block.
-func (a *announcer) requestNow() {
-	// select with a send case and a default case
+// announceNow asks run to announce immediately. Must never block.
+func (a *announcer) announceNow() {
 	select {
-	case a.kick <- struct{}{}:
+	case a.now <- struct{}{}:
 	default:
 	}
 }
@@ -131,7 +126,7 @@ func (a *announcer) run(ctx context.Context) {
 		case <-timer.C:
 			a.announce()
 			timer.Reset(jitter(a.interval))
-		case <-a.kick:
+		case <-a.now:
 			a.announce()
 		case <-ctx.Done():
 			if err := a.s.send(KindBye); err != nil {
@@ -142,7 +137,6 @@ func (a *announcer) run(ctx context.Context) {
 	}
 }
 
-// announce sends one ANNOUNCE and logs (slog.Warn) if it fails.
 func (a *announcer) announce() {
 	if err := a.s.send(KindAnnounce); err != nil {
 		slog.Warn("discovery: send announce", "err", err)
