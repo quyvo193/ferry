@@ -31,11 +31,36 @@ type Hello struct {
 	Name     string
 }
 
+type Reject struct {
+	Code    uint16
+	Message string
+}
+
+type ErrorMsg struct {
+	Code    uint16
+	Message string
+}
+
 type Kind byte
 
 const (
 	KindFile Kind = 1
 	KindDir  Kind = 2
+)
+
+const (
+	RejectDeclined  = 1
+	RejectTimeout   = 2
+	RejectUntrusted = 3
+	RejectBadOffer  = 7
+	// 4-6 are reserved for future use.
+)
+
+const (
+	ErrCodeVersion      = 1
+	ErrCodeHashMismatch = 2
+	ErrCodeIO           = 3
+	ErrCodeProtocol     = 4
 )
 
 type Entry struct {
@@ -307,4 +332,49 @@ func UnmarshalAccept(b []byte) (Accept, error) {
 		return Accept{}, err
 	}
 	return a, nil
+}
+
+func marshalCodeMsg(code uint16, msg string) ([]byte, error) {
+	b := make([]byte, 0, 4+len(msg))
+	b = binary.BigEndian.AppendUint16(b, code)
+	var err error
+	b, err = appendString(b, msg)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func unmarshalCodeMsg(b []byte) (uint16, string, error) {
+	d := decoder{b: b}
+	code := d.u16()
+	msg := d.str()
+	if err := d.finish(); err != nil {
+		return 0, "", err
+	}
+	return code, msg, nil
+}
+
+func (r Reject) Marshal() ([]byte, error) {
+	return marshalCodeMsg(r.Code, r.Message)
+}
+
+func UnmarshalReject(b []byte) (Reject, error) {
+	code, msg, err := unmarshalCodeMsg(b)
+	if err != nil {
+		return Reject{}, err
+	}
+	return Reject{Code: code, Message: msg}, nil
+}
+
+func (e ErrorMsg) Marshal() ([]byte, error) {
+	return marshalCodeMsg(e.Code, e.Message)
+}
+
+func UnmarshalErrorMsg(b []byte) (ErrorMsg, error) {
+	code, msg, err := unmarshalCodeMsg(b)
+	if err != nil {
+		return ErrorMsg{}, err
+	}
+	return ErrorMsg{Code: code, Message: msg}, nil
 }
