@@ -17,6 +17,7 @@ var ErrBadKind = errors.New("protocol: invalid entry kind")
 var ErrEmptyPath = errors.New("protocol: empty path")
 var ErrBadMode = errors.New("protocol: invalid mode bits")
 var ErrAcceptTooLarge = errors.New("protocol: accept too large")
+var ErrChunkTooLarge = errors.New("protocol: data chunk too large")
 
 type MsgType byte
 
@@ -63,6 +64,11 @@ const (
 	ErrCodeProtocol     = 4
 )
 
+const MaxChunkSize = 1 << 20
+const HashSHA256 uint8 = 1
+const DigestSize = 32
+const TransferComplete uint32 = 0xFFFFFFFF
+
 type Entry struct {
 	Path string // relative, always forward slashes on the wire
 	Kind Kind
@@ -76,6 +82,18 @@ type Offer struct {
 
 type Accept struct {
 	Offsets []uint64
+}
+
+type Data struct {
+	FileIndex uint32
+	Offset    uint64
+	Bytes     []byte
+}
+
+type Done struct {
+	FileIndex uint32
+	HashAlg   uint8
+	Digest    [32]byte
 }
 
 const (
@@ -377,4 +395,56 @@ func UnmarshalErrorMsg(b []byte) (ErrorMsg, error) {
 		return ErrorMsg{}, err
 	}
 	return ErrorMsg{Code: code, Message: msg}, nil
+}
+
+func (d Data) Marshal() ([]byte, error) {
+	if len(d.Bytes) > MaxChunkSize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrChunkTooLarge, len(d.Bytes))
+	}
+	b := make([]byte, 0, 4+8+len(d.Bytes))
+	b = binary.BigEndian.AppendUint32(b, d.FileIndex)
+	b = binary.BigEndian.AppendUint64(b, d.Offset)
+	b = append(b, d.Bytes...)
+	return b, nil
+}
+
+func UnmarshalData(b []byte) (Data, error) {
+	if len(b) < 12 {
+		return Data{}, ErrShortMessage
+	}
+	d := Data{
+		FileIndex: binary.BigEndian.Uint32(b[:4]),
+		Offset:    binary.BigEndian.Uint64(b[4:12]),
+		Bytes:     b[12:len(b):len(b)],
+	}
+	if len(d.Bytes) > MaxChunkSize {
+		return Data{}, fmt.Errorf("%w: %d bytes", ErrChunkTooLarge, len(d.Bytes))
+	}
+	return d, nil
+}
+
+func (d Done) Marshal() ([]byte, error) {
+	size := 4 + 1 + 32
+	b := make([]byte, 0, size)
+	b = binary.BigEndian.AppendUint32(b, d.FileIndex)
+	b = append(b, d.HashAlg)
+	b = append(b, d.Digest[:]...)
+	return b, nil
+}
+
+func UnmarshalDone(b []byte) (Done, error) {
+	d := decoder{b: b}
+	idx := d.u32()
+	alg := d.u8()
+	digest := d.bytes(DigestSize)
+	if err := d.finish(); err != nil {
+		return Done{}, err
+	}
+	out := Done{FileIndex: idx, HashAlg: alg}
+	copy(out.Digest[:], digest)
+	return out, nil
+}
+
+func (d Done) IsComplete() bool {
+	return d.FileIndex == TransferComplete
 }
