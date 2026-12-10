@@ -16,6 +16,7 @@ var ErrPathTooLong = errors.New("protocol: path too long")
 var ErrBadKind = errors.New("protocol: invalid entry kind")
 var ErrEmptyPath = errors.New("protocol: empty path")
 var ErrBadMode = errors.New("protocol: invalid mode bits")
+var ErrAcceptTooLarge = errors.New("protocol: accept too large")
 
 type MsgType byte
 
@@ -48,6 +49,10 @@ type Offer struct {
 	Entries []Entry
 }
 
+type Accept struct {
+	Offsets []uint64
+}
+
 const (
 	TypeHello  MsgType = 1
 	TypeOffer  MsgType = 2
@@ -62,6 +67,19 @@ const helloMagic = "FRRY"
 const MaxPathLen = 4096
 const minEntrySize = 15
 const modeMask = 0o777
+
+func (d *decoder) bytes(n int) []byte {
+	if d.err != nil {
+		return nil
+	}
+	b := d.b
+	if len(b) < n || n < 0 {
+		d.err = ErrShortMessage
+		return nil
+	}
+	d.b = d.b[n:]
+	return b[:n:n]
+}
 
 func (d *decoder) u8() uint8 {
 	if d.err != nil {
@@ -254,4 +272,39 @@ func UnmarshalOffer(b []byte) (Offer, error) {
 		return Offer{}, err
 	}
 	return o, nil
+}
+
+func (a Accept) Marshal() ([]byte, error) {
+	size := 4 + len(a.Offsets)*8
+	if size > MaxPayloadSize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrAcceptTooLarge, size)
+	}
+	b := make([]byte, 0, 4+len(a.Offsets)*8)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(a.Offsets)))
+	for _, offset := range a.Offsets {
+		b = binary.BigEndian.AppendUint64(b, offset)
+	}
+	return b, nil
+}
+
+func UnmarshalAccept(b []byte) (Accept, error) {
+	d := decoder{b: b}
+	n := d.u32()
+	if d.err != nil {
+		return Accept{}, d.err
+	}
+	if uint64(n) > uint64(len(d.b))/8 {
+		return Accept{}, fmt.Errorf("%w: %d offsets, %d bytes", ErrShortMessage, n, len(d.b))
+	}
+	a := Accept{Offsets: make([]uint64, n)}
+	for i := range a.Offsets {
+		a.Offsets[i] = d.u64()
+		if d.err != nil {
+			return Accept{}, fmt.Errorf("offset %d: %w", i, d.err)
+		}
+	}
+	if err := d.finish(); err != nil {
+		return Accept{}, err
+	}
+	return a, nil
 }
