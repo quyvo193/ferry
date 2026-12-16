@@ -192,3 +192,111 @@ func TestHandshakeWrongTypeMessage(t *testing.T) {
 		t.Errorf("message does not mention the received type: %v", err)
 	}
 }
+
+// sendHello writes a HELLO frame with the given version from a raw peer.
+func sendHello(t *testing.T, w *Writer, version uint16) {
+	t.Helper()
+	p, err := Hello{Version: version, DeviceID: "peer", Name: "peer"}.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(TypeHello, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHandshakeMismatchSendsErrorFrame(t *testing.T) {
+	ca, cb := tcpPair(t)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Handshake(NewReader(ca), NewWriter(ca), Hello{Version: 1, DeviceID: "a", Name: "a"})
+		done <- err
+	}()
+
+	// Raw peer speaking version 2: send HELLO, then read what we sent back.
+	sendHello(t, NewWriter(cb), 2)
+	r := NewReader(cb)
+
+	typ, _, err := r.Read()
+	if err != nil || typ != TypeHello {
+		t.Fatalf("first frame = %d, %v; want HELLO", typ, err)
+	}
+	typ, payload, err := r.Read()
+	if err != nil {
+		t.Fatalf("reading ERROR frame: %v", err)
+	}
+	if typ != TypeError {
+		t.Fatalf("second frame type = %d, want ERROR (%d)", typ, TypeError)
+	}
+	em, err := UnmarshalErrorMsg(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if em.Code != ErrCodeVersion {
+		t.Errorf("code = %d, want %d", em.Code, ErrCodeVersion)
+	}
+	if !strings.Contains(em.Message, "1") || !strings.Contains(em.Message, "2") {
+		t.Errorf("message lacks both versions: %q", em.Message)
+	}
+	if err := <-done; !errors.Is(err, ErrVersionMismatch) {
+		t.Errorf("err = %v, want ErrVersionMismatch", err)
+	}
+}
+
+// If the peer vanishes right after its HELLO, writing the ERROR frame may
+// fail; the caller must still get ErrVersionMismatch, not a write error.
+func TestHandshakeMismatchPeerGone(t *testing.T) {
+	ca, cb := tcpPair(t)
+	sendHello(t, NewWriter(cb), 2)
+	cb.Close()
+	time.Sleep(50 * time.Millisecond) // let the FIN/RST arrive
+
+	_, err := Handshake(NewReader(ca), NewWriter(ca), Hello{Version: 1, DeviceID: "a", Name: "a"})
+	if !errors.Is(err, ErrVersionMismatch) {
+		t.Errorf("err = %v, want ErrVersionMismatch", err)
+	}
+}
+
+func TestHandshakeRemoteError(t *testing.T) {
+	ca, cb := tcpPair(t)
+	go func() {
+		p, _ := ErrorMsg{Code: ErrCodeVersion, Message: "go away"}.Marshal()
+		w := NewWriter(cb)
+		w.Write(TypeError, p)
+		w.Flush()
+	}()
+
+	_, err := Handshake(NewReader(ca), NewWriter(ca), Hello{Version: 1, DeviceID: "a", Name: "a"})
+	var re *RemoteError
+	if !errors.As(err, &re) {
+		t.Fatalf("err = %v, want *RemoteError", err)
+	}
+	if re.Code != ErrCodeVersion || re.Message != "go away" {
+		t.Errorf("got %+v", re)
+	}
+	if errors.Is(err, ErrUnexpectedMessage) {
+		t.Error("a peer ERROR frame must not be reported as an unexpected message")
+	}
+}
+
+func TestHandshakeMalformedRemoteError(t *testing.T) {
+	ca, cb := tcpPair(t)
+	go func() {
+		w := NewWriter(cb)
+		w.Write(TypeError, []byte{0x01}) // too short for code + string
+		w.Flush()
+	}()
+
+	_, err := Handshake(NewReader(ca), NewWriter(ca), Hello{Version: 1, DeviceID: "a", Name: "a"})
+	if err == nil {
+		t.Fatal("expected an error for a malformed ERROR frame")
+	}
+	var re *RemoteError
+	if errors.As(err, &re) {
+		t.Errorf("malformed frame must not yield a RemoteError: %v", err)
+	}
+}

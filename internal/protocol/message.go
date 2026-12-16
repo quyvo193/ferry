@@ -16,6 +16,8 @@ var ErrPathTooLong = errors.New("protocol: path too long")
 var ErrBadKind = errors.New("protocol: invalid entry kind")
 var ErrEmptyPath = errors.New("protocol: empty path")
 var ErrBadMode = errors.New("protocol: invalid mode bits")
+var ErrAcceptTooLarge = errors.New("protocol: accept too large")
+var ErrChunkTooLarge = errors.New("protocol: data chunk too large")
 
 type MsgType byte
 
@@ -30,12 +32,42 @@ type Hello struct {
 	Name     string
 }
 
+type Reject struct {
+	Code    uint16
+	Message string
+}
+
+type ErrorMsg struct {
+	Code    uint16
+	Message string
+}
+
 type Kind byte
 
 const (
 	KindFile Kind = 1
 	KindDir  Kind = 2
 )
+
+const (
+	RejectDeclined  = 1
+	RejectTimeout   = 2
+	RejectUntrusted = 3
+	RejectBadOffer  = 7
+	// 4-6 are reserved for future use.
+)
+
+const (
+	ErrCodeVersion      = 1
+	ErrCodeHashMismatch = 2
+	ErrCodeIO           = 3
+	ErrCodeProtocol     = 4
+)
+
+const MaxChunkSize = 1 << 20
+const HashSHA256 uint8 = 1
+const DigestSize = 32
+const TransferComplete uint32 = 0xFFFFFFFF
 
 type Entry struct {
 	Path string // relative, always forward slashes on the wire
@@ -46,6 +78,22 @@ type Entry struct {
 
 type Offer struct {
 	Entries []Entry
+}
+
+type Accept struct {
+	Offsets []uint64
+}
+
+type Data struct {
+	FileIndex uint32
+	Offset    uint64
+	Bytes     []byte
+}
+
+type Done struct {
+	FileIndex uint32
+	HashAlg   uint8
+	Digest    [32]byte
 }
 
 const (
@@ -62,6 +110,19 @@ const helloMagic = "FRRY"
 const MaxPathLen = 4096
 const minEntrySize = 15
 const modeMask = 0o777
+
+func (d *decoder) bytes(n int) []byte {
+	if d.err != nil {
+		return nil
+	}
+	b := d.b
+	if len(b) < n || n < 0 {
+		d.err = ErrShortMessage
+		return nil
+	}
+	d.b = d.b[n:]
+	return b[:n:n]
+}
 
 func (d *decoder) u8() uint8 {
 	if d.err != nil {
@@ -254,4 +315,136 @@ func UnmarshalOffer(b []byte) (Offer, error) {
 		return Offer{}, err
 	}
 	return o, nil
+}
+
+func (a Accept) Marshal() ([]byte, error) {
+	size := 4 + len(a.Offsets)*8
+	if size > MaxPayloadSize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrAcceptTooLarge, size)
+	}
+	b := make([]byte, 0, 4+len(a.Offsets)*8)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(a.Offsets)))
+	for _, offset := range a.Offsets {
+		b = binary.BigEndian.AppendUint64(b, offset)
+	}
+	return b, nil
+}
+
+func UnmarshalAccept(b []byte) (Accept, error) {
+	d := decoder{b: b}
+	n := d.u32()
+	if d.err != nil {
+		return Accept{}, d.err
+	}
+	if uint64(n) > uint64(len(d.b))/8 {
+		return Accept{}, fmt.Errorf("%w: %d offsets, %d bytes", ErrShortMessage, n, len(d.b))
+	}
+	a := Accept{Offsets: make([]uint64, n)}
+	for i := range a.Offsets {
+		a.Offsets[i] = d.u64()
+		if d.err != nil {
+			return Accept{}, fmt.Errorf("offset %d: %w", i, d.err)
+		}
+	}
+	if err := d.finish(); err != nil {
+		return Accept{}, err
+	}
+	return a, nil
+}
+
+func marshalCodeMsg(code uint16, msg string) ([]byte, error) {
+	b := make([]byte, 0, 4+len(msg))
+	b = binary.BigEndian.AppendUint16(b, code)
+	var err error
+	b, err = appendString(b, msg)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func unmarshalCodeMsg(b []byte) (uint16, string, error) {
+	d := decoder{b: b}
+	code := d.u16()
+	msg := d.str()
+	if err := d.finish(); err != nil {
+		return 0, "", err
+	}
+	return code, msg, nil
+}
+
+func (r Reject) Marshal() ([]byte, error) {
+	return marshalCodeMsg(r.Code, r.Message)
+}
+
+func UnmarshalReject(b []byte) (Reject, error) {
+	code, msg, err := unmarshalCodeMsg(b)
+	if err != nil {
+		return Reject{}, err
+	}
+	return Reject{Code: code, Message: msg}, nil
+}
+
+func (e ErrorMsg) Marshal() ([]byte, error) {
+	return marshalCodeMsg(e.Code, e.Message)
+}
+
+func UnmarshalErrorMsg(b []byte) (ErrorMsg, error) {
+	code, msg, err := unmarshalCodeMsg(b)
+	if err != nil {
+		return ErrorMsg{}, err
+	}
+	return ErrorMsg{Code: code, Message: msg}, nil
+}
+
+func (d Data) Marshal() ([]byte, error) {
+	if len(d.Bytes) > MaxChunkSize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrChunkTooLarge, len(d.Bytes))
+	}
+	b := make([]byte, 0, 4+8+len(d.Bytes))
+	b = binary.BigEndian.AppendUint32(b, d.FileIndex)
+	b = binary.BigEndian.AppendUint64(b, d.Offset)
+	b = append(b, d.Bytes...)
+	return b, nil
+}
+
+func UnmarshalData(b []byte) (Data, error) {
+	if len(b) < 12 {
+		return Data{}, ErrShortMessage
+	}
+	d := Data{
+		FileIndex: binary.BigEndian.Uint32(b[:4]),
+		Offset:    binary.BigEndian.Uint64(b[4:12]),
+		Bytes:     b[12:len(b):len(b)],
+	}
+	if len(d.Bytes) > MaxChunkSize {
+		return Data{}, fmt.Errorf("%w: %d bytes", ErrChunkTooLarge, len(d.Bytes))
+	}
+	return d, nil
+}
+
+func (d Done) Marshal() ([]byte, error) {
+	size := 4 + 1 + 32
+	b := make([]byte, 0, size)
+	b = binary.BigEndian.AppendUint32(b, d.FileIndex)
+	b = append(b, d.HashAlg)
+	b = append(b, d.Digest[:]...)
+	return b, nil
+}
+
+func UnmarshalDone(b []byte) (Done, error) {
+	d := decoder{b: b}
+	idx := d.u32()
+	alg := d.u8()
+	digest := d.bytes(DigestSize)
+	if err := d.finish(); err != nil {
+		return Done{}, err
+	}
+	out := Done{FileIndex: idx, HashAlg: alg}
+	copy(out.Digest[:], digest)
+	return out, nil
+}
+
+func (d Done) IsComplete() bool {
+	return d.FileIndex == TransferComplete
 }
