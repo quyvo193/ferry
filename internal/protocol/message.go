@@ -125,74 +125,40 @@ func (d *decoder) bytes(n int) []byte {
 }
 
 func (d *decoder) u8() uint8 {
+	b := d.bytes(1)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 1 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := d.b[0]
-	d.b = d.b[1:]
-	return v
+	return b[0]
 }
 
 func (d *decoder) u16() uint16 {
+	b := d.bytes(2)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 2 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := binary.BigEndian.Uint16(d.b[:2])
-	d.b = d.b[2:]
-	return v
+	return binary.BigEndian.Uint16(b)
 }
 
 func (d *decoder) u32() uint32 {
+	b := d.bytes(4)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 4 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := binary.BigEndian.Uint32(d.b[:4])
-	d.b = d.b[4:]
-	return v
+	return binary.BigEndian.Uint32(b)
 }
 
 func (d *decoder) u64() uint64 {
+	b := d.bytes(8)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 8 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := binary.BigEndian.Uint64(d.b[:8])
-	d.b = d.b[8:]
-	return v
+	return binary.BigEndian.Uint64(b)
 }
 
 func (d *decoder) str() string {
-	if d.err != nil {
-		return ""
-	}
-	if len(d.b) < 2 {
-		d.err = ErrShortMessage
-		return ""
-	}
-	n := int(binary.BigEndian.Uint16(d.b[:2]))
-	d.b = d.b[2:]
-	if len(d.b) < n {
-		d.err = ErrShortMessage
-		return ""
-	}
-	s := string(d.b[:n])
-	d.b = d.b[n:]
-	return s
+	n := d.u16()
+	return string(d.bytes(int(n)))
 }
 
 func (d *decoder) finish() error {
