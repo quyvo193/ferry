@@ -125,74 +125,40 @@ func (d *decoder) bytes(n int) []byte {
 }
 
 func (d *decoder) u8() uint8 {
+	b := d.bytes(1)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 1 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := d.b[0]
-	d.b = d.b[1:]
-	return v
+	return b[0]
 }
 
 func (d *decoder) u16() uint16 {
+	b := d.bytes(2)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 2 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := binary.BigEndian.Uint16(d.b[:2])
-	d.b = d.b[2:]
-	return v
+	return binary.BigEndian.Uint16(b)
 }
 
 func (d *decoder) u32() uint32 {
+	b := d.bytes(4)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 4 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := binary.BigEndian.Uint32(d.b[:4])
-	d.b = d.b[4:]
-	return v
+	return binary.BigEndian.Uint32(b)
 }
 
 func (d *decoder) u64() uint64 {
+	b := d.bytes(8)
 	if d.err != nil {
 		return 0
 	}
-	if len(d.b) < 8 {
-		d.err = ErrShortMessage
-		return 0
-	}
-	v := binary.BigEndian.Uint64(d.b[:8])
-	d.b = d.b[8:]
-	return v
+	return binary.BigEndian.Uint64(b)
 }
 
 func (d *decoder) str() string {
-	if d.err != nil {
-		return ""
-	}
-	if len(d.b) < 2 {
-		d.err = ErrShortMessage
-		return ""
-	}
-	n := int(binary.BigEndian.Uint16(d.b[:2]))
-	d.b = d.b[2:]
-	if len(d.b) < n {
-		d.err = ErrShortMessage
-		return ""
-	}
-	s := string(d.b[:n])
-	d.b = d.b[n:]
-	return s
+	n := d.u16()
+	return string(d.bytes(int(n)))
 }
 
 func (d *decoder) finish() error {
@@ -214,7 +180,7 @@ func appendString(b []byte, s string) ([]byte, error) {
 }
 
 func (h Hello) Marshal() ([]byte, error) {
-	b := make([]byte, 0, len(helloMagic)+2+len(h.DeviceID)+len(h.Name)+4)
+	b := make([]byte, 0, len(helloMagic)+2+len(h.DeviceID)+len(h.Name)+4) //2 is for version and 4 is the two length prefixes
 	b = append(b, helloMagic...)
 	b = binary.BigEndian.AppendUint16(b, h.Version)
 	b, err := appendString(b, h.DeviceID)
@@ -247,22 +213,29 @@ func UnmarshalHello(b []byte) (Hello, error) {
 	return h, nil
 }
 
+func validateEntry(e Entry) error {
+	if e.Path == "" {
+		return ErrEmptyPath
+	}
+	if len(e.Path) > MaxPathLen {
+		return ErrPathTooLong
+	}
+	if e.Kind != KindFile && e.Kind != KindDir {
+		return ErrBadKind
+	}
+	if e.Mode&^modeMask != 0 {
+		return ErrBadMode
+	}
+	return nil
+}
+
 func (o Offer) Marshal() ([]byte, error) {
 	b := make([]byte, 0, 4+len(o.Entries)*40) // capacity guess: avoids regrowing; length starts at 0
 	b = binary.BigEndian.AppendUint32(b, uint32(len(o.Entries)))
 
 	for i, e := range o.Entries {
-		if e.Path == "" {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrEmptyPath)
-		}
-		if len(e.Path) > MaxPathLen {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrPathTooLong)
-		}
-		if e.Kind != KindFile && e.Kind != KindDir {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrBadKind)
-		}
-		if e.Mode&^modeMask != 0 {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrBadMode)
+		if err := validateEntry(e); err != nil {
+			return nil, fmt.Errorf("entry %d: %w", i, err)
 		}
 		var err error
 		b, err = appendString(b, e.Path)
@@ -298,17 +271,8 @@ func UnmarshalOffer(b []byte) (Offer, error) {
 		if d.err != nil {
 			return Offer{}, fmt.Errorf("entry %d: %w", i, d.err)
 		}
-		if e.Path == "" {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrEmptyPath)
-		}
-		if len(e.Path) > MaxPathLen {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrPathTooLong)
-		}
-		if e.Kind != KindFile && e.Kind != KindDir {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrBadKind)
-		}
-		if e.Mode&^modeMask != 0 {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrBadMode)
+		if err := validateEntry(*e); err != nil {
+			return Offer{}, fmt.Errorf("entry %d: %w", i, err)
 		}
 	}
 	if err := d.finish(); err != nil {
@@ -322,7 +286,7 @@ func (a Accept) Marshal() ([]byte, error) {
 	if size > MaxPayloadSize {
 		return nil, fmt.Errorf("%w: %d bytes", ErrAcceptTooLarge, size)
 	}
-	b := make([]byte, 0, 4+len(a.Offsets)*8)
+	b := make([]byte, 0, size)
 	b = binary.BigEndian.AppendUint32(b, uint32(len(a.Offsets)))
 	for _, offset := range a.Offsets {
 		b = binary.BigEndian.AppendUint64(b, offset)
@@ -424,8 +388,7 @@ func UnmarshalData(b []byte) (Data, error) {
 }
 
 func (d Done) Marshal() ([]byte, error) {
-	size := 4 + 1 + 32
-	b := make([]byte, 0, size)
+	b := make([]byte, 0, 4+1+DigestSize)
 	b = binary.BigEndian.AppendUint32(b, d.FileIndex)
 	b = append(b, d.HashAlg)
 	b = append(b, d.Digest[:]...)
