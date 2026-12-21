@@ -1,7 +1,7 @@
 # Discovery workflow
 
 Order of work for M3. Hours come from `docs/plan/04-m3-discovery.md`; the order follows the dependency chain.
-Layout and API sketch: `DESIGN.md`.
+How the pieces fit together: `ARCHITECTURE.md`. Why they look this way: `DESIGN.md`.
 
 Nothing outside discovery has to be finished first. Discovery only produces an address string, and
 `transfer.Sender.Send(addr, path)` already takes one. M2 and M4 don't block it.

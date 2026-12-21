@@ -372,6 +372,9 @@ func (d Data) Marshal() ([]byte, error) {
 	return b, nil
 }
 
+// UnmarshalData decodes a DATA payload without copying: the returned Bytes
+// alias b. When b comes from Reader.Read, Bytes is only valid until the next
+// Read, so write or copy it out before reading another frame.
 func UnmarshalData(b []byte) (Data, error) {
 	if len(b) < 12 {
 		return Data{}, ErrShortMessage
