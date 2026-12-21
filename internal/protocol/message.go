@@ -180,7 +180,7 @@ func appendString(b []byte, s string) ([]byte, error) {
 }
 
 func (h Hello) Marshal() ([]byte, error) {
-	b := make([]byte, 0, len(helloMagic)+2+len(h.DeviceID)+len(h.Name)+4)
+	b := make([]byte, 0, len(helloMagic)+2+len(h.DeviceID)+len(h.Name)+4) //2 is for version and 4 is the two length prefixes
 	b = append(b, helloMagic...)
 	b = binary.BigEndian.AppendUint16(b, h.Version)
 	b, err := appendString(b, h.DeviceID)
@@ -286,7 +286,7 @@ func (a Accept) Marshal() ([]byte, error) {
 	if size > MaxPayloadSize {
 		return nil, fmt.Errorf("%w: %d bytes", ErrAcceptTooLarge, size)
 	}
-	b := make([]byte, 0, 4+len(a.Offsets)*8)
+	b := make([]byte, 0, size)
 	b = binary.BigEndian.AppendUint32(b, uint32(len(a.Offsets)))
 	for _, offset := range a.Offsets {
 		b = binary.BigEndian.AppendUint64(b, offset)
@@ -388,8 +388,7 @@ func UnmarshalData(b []byte) (Data, error) {
 }
 
 func (d Done) Marshal() ([]byte, error) {
-	size := 4 + 1 + 32
-	b := make([]byte, 0, size)
+	b := make([]byte, 0, 4+1+DigestSize)
 	b = binary.BigEndian.AppendUint32(b, d.FileIndex)
 	b = append(b, d.HashAlg)
 	b = append(b, d.Digest[:]...)

@@ -15,6 +15,11 @@ var (
 const (
 	HeaderSize     = 5
 	MaxPayloadSize = 2 << 20
+
+	// bufSize is the bufio buffer size for Reader and Writer. It only needs
+	// to batch headers and small messages. Payloads at least this large skip
+	// the buffer and are read/written directly, avoiding an extra copy.
+	bufSize = 64 << 10
 )
 
 type Writer struct {
@@ -24,7 +29,7 @@ type Writer struct {
 
 func NewWriter(w io.Writer) *Writer {
 	return &Writer{
-		bw: bufio.NewWriterSize(w, MaxPayloadSize),
+		bw: bufio.NewWriterSize(w, bufSize),
 	}
 }
 
@@ -56,7 +61,7 @@ type Reader struct {
 }
 
 func NewReader(r io.Reader) *Reader {
-	return &Reader{br: bufio.NewReaderSize(r, MaxPayloadSize)}
+	return &Reader{br: bufio.NewReaderSize(r, bufSize)}
 }
 
 func (fr *Reader) Read() (typ MsgType, payload []byte, err error) {
