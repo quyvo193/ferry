@@ -213,22 +213,29 @@ func UnmarshalHello(b []byte) (Hello, error) {
 	return h, nil
 }
 
+func validateEntry(e Entry) error {
+	if e.Path == "" {
+		return ErrEmptyPath
+	}
+	if len(e.Path) > MaxPathLen {
+		return ErrPathTooLong
+	}
+	if e.Kind != KindFile && e.Kind != KindDir {
+		return ErrBadKind
+	}
+	if e.Mode&^modeMask != 0 {
+		return ErrBadMode
+	}
+	return nil
+}
+
 func (o Offer) Marshal() ([]byte, error) {
 	b := make([]byte, 0, 4+len(o.Entries)*40) // capacity guess: avoids regrowing; length starts at 0
 	b = binary.BigEndian.AppendUint32(b, uint32(len(o.Entries)))
 
 	for i, e := range o.Entries {
-		if e.Path == "" {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrEmptyPath)
-		}
-		if len(e.Path) > MaxPathLen {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrPathTooLong)
-		}
-		if e.Kind != KindFile && e.Kind != KindDir {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrBadKind)
-		}
-		if e.Mode&^modeMask != 0 {
-			return nil, fmt.Errorf("entry %d: %w", i, ErrBadMode)
+		if err := validateEntry(e); err != nil {
+			return nil, fmt.Errorf("entry %d: %w", i, err)
 		}
 		var err error
 		b, err = appendString(b, e.Path)
@@ -264,17 +271,8 @@ func UnmarshalOffer(b []byte) (Offer, error) {
 		if d.err != nil {
 			return Offer{}, fmt.Errorf("entry %d: %w", i, d.err)
 		}
-		if e.Path == "" {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrEmptyPath)
-		}
-		if len(e.Path) > MaxPathLen {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrPathTooLong)
-		}
-		if e.Kind != KindFile && e.Kind != KindDir {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrBadKind)
-		}
-		if e.Mode&^modeMask != 0 {
-			return Offer{}, fmt.Errorf("entry %d: %w", i, ErrBadMode)
+		if err := validateEntry(*e); err != nil {
+			return Offer{}, fmt.Errorf("entry %d: %w", i, err)
 		}
 	}
 	if err := d.finish(); err != nil {
