@@ -54,6 +54,7 @@ const (
 	RejectTimeout   = 2
 	RejectUntrusted = 3
 	RejectBadOffer  = 7
+	RejectExists    = 8
 	// 4-6 are reserved for future use.
 )
 

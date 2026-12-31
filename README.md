@@ -120,9 +120,9 @@ Releases: push a tag `vX.Y.Z` and GitHub Actions runs [GoReleaser](https://gorel
 
 ## Roadmap
 
-- [ ] M1: raw TCP send/receive with a manual IP, throughput baseline
+- [x] M1: raw TCP send/receive with a manual IP, throughput baseline
 - [ ] M2: framing protocol, multiple files and folders, hashing, safe writes
-- [ ] M3: UDP multicast discovery
+- [x] M3: UDP multicast discovery
 - [ ] M4: TLS, pairing, accept prompt
 - [ ] M5: resume, parallel streams, progress
 - [ ] v0.1.0 release + benchmarks (Ethernet vs Wi-Fi)

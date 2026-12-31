@@ -22,11 +22,44 @@ var (
 	ErrInvalidSize = errors.New("invalid file size")
 )
 
+const maxNameLen = 255
+
+// reservedNames are Windows device names. They are reserved case-insensitively
+// and with any extension, so "con.txt" is as unusable as "CON".
+var reservedNames = func() map[string]struct{} {
+	m := map[string]struct{}{"CON": {}, "PRN": {}, "AUX": {}, "NUL": {}}
+	for i := '1'; i <= '9'; i++ {
+		m["COM"+string(i)] = struct{}{}
+		m["LPT"+string(i)] = struct{}{}
+	}
+	return m
+}()
+
+// isSafeName reports whether name is a single path component that is safe to
+// create on every supported OS. The Windows rules apply everywhere, because a
+// file received on Linux may later be copied to a Windows machine.
 func isSafeName(name string) bool {
-	return utf8.ValidString(name) &&
-		name != "." &&
-		filepath.IsLocal(name) &&
-		!strings.ContainsAny(name, `/\`)
+	if !utf8.ValidString(name) ||
+		name == "." ||
+		len(name) > maxNameLen ||
+		!filepath.IsLocal(name) ||
+		strings.ContainsAny(name, `/\<>:"|?*`) ||
+		strings.HasSuffix(name, ".") ||
+		strings.HasSuffix(name, " ") {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return !isReservedName(name)
+}
+
+func isReservedName(name string) bool {
+	base, _, _ := strings.Cut(name, ".")
+	_, reserved := reservedNames[strings.ToUpper(strings.TrimRight(base, " "))]
+	return reserved
 }
 
 func (e *RejectedError) Error() string {
@@ -112,7 +145,8 @@ func sendReject(w *protocol.Writer, code uint16, msg string) error {
 	return nil
 }
 
-func answerOffer(r *protocol.Reader, w *protocol.Writer, local protocol.Hello) (protocol.Offer, error) {
+func answerOffer(r *protocol.Reader, w *protocol.Writer, local protocol.Hello,
+	vet func(protocol.Offer) (code uint16, err error)) (protocol.Offer, error) {
 	if _, err := protocol.Handshake(r, w, local); err != nil {
 		return protocol.Offer{}, fmt.Errorf("handshake: %w", err)
 	}
@@ -147,6 +181,16 @@ func answerOffer(r *protocol.Reader, w *protocol.Writer, local protocol.Hello) (
 			return protocol.Offer{}, errors.Join(err, serr)
 		}
 		return protocol.Offer{}, err
+	}
+
+	if vet != nil {
+		code, err := vet(offer)
+		if err != nil {
+			if serr := sendReject(w, code, err.Error()); serr != nil {
+				return protocol.Offer{}, errors.Join(err, serr)
+			}
+			return protocol.Offer{}, err
+		}
 	}
 
 	acc, err := protocol.Accept{Offsets: make([]uint64, len(offer.Entries))}.Marshal()
