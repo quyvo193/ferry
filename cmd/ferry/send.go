@@ -19,7 +19,6 @@ import (
 // TODO(M2): build an OFFER from files/folders and stream them with hashing.
 func runSend(args []string) error {
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
-	buf := fs.Int("buf", 0, "copy buffer size in bytes (0 = io.Copy default, uses sendfile when possible)")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -28,10 +27,7 @@ func runSend(args []string) error {
 		return err
 	}
 	if fs.NArg() != 2 {
-		return fmt.Errorf("usage: ferry send [-buf N] <peer|ip:port> <file>")
-	}
-	if *buf < 0 {
-		return fmt.Errorf("invalid buffer size %d", *buf)
+		return fmt.Errorf("usage: ferry send <peer|ip:port> <file>")
 	}
 
 	target, path := fs.Arg(0), fs.Arg(1)
@@ -67,6 +63,6 @@ func runSend(args []string) error {
 		}
 	}
 
-	s := &transfer.Sender{BufSize: *buf}
+	s := &transfer.Sender{}
 	return s.Send(addr, path)
 }

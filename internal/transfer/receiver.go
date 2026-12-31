@@ -16,7 +16,6 @@ import (
 type Receiver struct {
 	Dir     string
 	Discard bool
-	BufSize int
 }
 
 func (r *Receiver) Serve(ln net.Listener) error {

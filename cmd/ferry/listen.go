@@ -30,7 +30,6 @@ func runListen(args []string) error {
 	port := fs.Int("port", 6767, "TCP port")
 	dir := fs.String("dir", ".", "directory to receive files")
 	discard := fs.Bool("discard", false, "read incoming data and throw it away (network-only benchmark)")
-	buf := fs.Int("buf", 0, "copy buffer size in bytes (0 = io.Copy default)")
 	nameFlag := fs.String("name", "", "device name shown to other devices (default: hostname)")
 
 	if err := fs.Parse(args); err != nil {
@@ -46,10 +45,6 @@ func runListen(args []string) error {
 
 	if *port < 1 || *port > 65535 {
 		return fmt.Errorf("invalid port %d", *port)
-	}
-
-	if *buf < 0 {
-		return fmt.Errorf("invalid buffer size %d", *buf)
 	}
 
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
@@ -84,9 +79,9 @@ func runListen(args []string) error {
 	}
 	defer svc.Stop()
 
-	slog.Info("listening on", "port", *port, "dir", *dir, "discard", *discard, "buf", *buf)
+	slog.Info("listening on", "port", *port, "dir", *dir, "discard", *discard)
 
-	r := &transfer.Receiver{Dir: *dir, Discard: *discard, BufSize: *buf}
+	r := &transfer.Receiver{Dir: *dir, Discard: *discard}
 	err = r.Serve(ln)
 	slog.Info("shutting down")
 	return err

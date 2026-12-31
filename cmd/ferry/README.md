@@ -31,7 +31,6 @@ ferry listen --dir ~/Documents/ferry-inbox --name dell
 | `--dir` | `.` | Directory where received files are saved (created if missing) |
 | `--name` | hostname | Short device name other devices use to find you |
 | `--port` | `6767` | TCP port to listen on |
-| `--buf` | `0` | Copy buffer size in bytes (0 = `io.Copy` default) |
 | `--discard` | `false` | Read incoming data and throw it away (network benchmark) |
 
 Received files are written to `<name>.part` first and renamed when complete.
@@ -56,7 +55,7 @@ Output: one line per device with name, device ID, and `ip:port`, or `no devices 
 Send a file to a device.
 
 ```sh
-ferry send [-buf N] <peer|ip:port> <file>
+ferry send <peer|ip:port> <file>
 ```
 
 The target can be:
@@ -67,7 +66,6 @@ The target can be:
 
 Notes:
 
-- Flags must come **before** the target and file (`ferry send -buf 1048576 dell ./file`).
 - Only a single file is supported for now, not folders.
 - If two devices match, `send` lists them; use an ID prefix to pick one.
 - If nothing matches, run `ferry peers` to see what is visible.

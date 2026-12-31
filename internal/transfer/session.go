@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/quyvo193/ferry/internal/protocol"
 )
@@ -12,6 +15,18 @@ import (
 type RejectedError struct {
 	Code    uint16
 	Message string
+}
+
+var (
+	ErrInvalidName = errors.New("invalid file name")
+	ErrInvalidSize = errors.New("invalid file size")
+)
+
+func isSafeName(name string) bool {
+	return utf8.ValidString(name) &&
+		name != "." &&
+		filepath.IsLocal(name) &&
+		!strings.ContainsAny(name, `/\`)
 }
 
 func (e *RejectedError) Error() string {
