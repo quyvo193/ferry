@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,6 +235,54 @@ func TestLoopbackDoesNotOverwrite(t *testing.T) {
 	}
 	if _, err := os.Stat(dst + ".part"); !os.IsNotExist(err) {
 		t.Fatalf(".part left behind: %v", err)
+	}
+}
+
+func TestExistingFileIsRejectedBeforeAccept(t *testing.T) {
+	for _, tc := range []struct{ existing, wantMsg string }{
+		{"a.txt", `"a.txt" already exists`},
+		{"a.txt.part", `"a.txt" is already being received`},
+	} {
+		existing := tc.existing
+		t.Run(existing, func(t *testing.T) {
+			srcDir, dstDir := t.TempDir(), t.TempDir()
+			src := filepath.Join(srcDir, "a.txt")
+			writeRandom(t, src, 4096)
+			if err := os.WriteFile(filepath.Join(dstDir, existing), []byte("keep me"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			addr := startReceiver(t, &Receiver{Dir: dstDir})
+			err := (&Sender{}).Send(addr, src)
+
+			var rej *RejectedError
+			if !errors.As(err, &rej) {
+				t.Fatalf("Send err = %v, want *RejectedError", err)
+			}
+			if rej.Code != protocol.RejectExists {
+				t.Errorf("reject code = %d, want %d", rej.Code, protocol.RejectExists)
+			}
+			if rej.Message != tc.wantMsg {
+				t.Errorf("reject message = %q, want %q", rej.Message, tc.wantMsg)
+			}
+			if strings.Contains(rej.Message, dstDir) {
+				t.Errorf("reject message leaks receiver dir: %q", rej.Message)
+			}
+		})
+	}
+}
+
+func TestDiscardSkipsConflictCheck(t *testing.T) {
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	src := filepath.Join(srcDir, "a.txt")
+	writeRandom(t, src, 4096)
+	if err := os.WriteFile(filepath.Join(dstDir, "a.txt"), []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	addr := startReceiver(t, &Receiver{Dir: dstDir, Discard: true})
+	if err := (&Sender{}).Send(addr, src); err != nil {
+		t.Fatalf("Send: %v", err)
 	}
 }
 

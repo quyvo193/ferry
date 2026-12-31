@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -46,7 +47,7 @@ func (r *Receiver) receive(conn net.Conn) error {
 	hello := protocol.Hello{Version: protocol.Version, DeviceID: placeholderDeviceID, Name: placeholderName}
 
 	start := time.Now()
-	offer, err := answerOffer(rd, w, hello)
+	offer, err := answerOffer(rd, w, hello, r.vet)
 	if err != nil {
 		return fmt.Errorf("negotiate: %w", err)
 	}
@@ -65,6 +66,7 @@ func (r *Receiver) store(rd *protocol.Reader, w *protocol.Writer, entry protocol
 	}
 
 	final := filepath.Join(r.Dir, entry.Path)
+	//Lstat used as safety net
 	if _, err := os.Lstat(final); err == nil {
 		return fmt.Errorf("%s: already exists", final)
 	}
@@ -122,4 +124,31 @@ func receiveAll(rd *protocol.Reader, w *protocol.Writer, dst io.Writer, entry pr
 		return fmt.Errorf("done for file %d, want transfer complete", done.FileIndex)
 	}
 	return nil
+}
+
+func (r *Receiver) vet(offer protocol.Offer) (uint16, error) {
+	if r.Discard {
+		return 0, nil
+	}
+
+	name := offer.Entries[0].Path
+	final := filepath.Join(r.Dir, name)
+
+	checks := []struct{ path, msg string }{
+		{final, fmt.Sprintf("%q already exists", name)},
+		{final + ".part", fmt.Sprintf("%q is already being received", name)},
+	}
+	for _, c := range checks {
+		_, err := os.Lstat(c.path)
+		switch {
+		case err == nil:
+			return protocol.RejectExists, errors.New(c.msg)
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		default:
+			slog.Error("check destination failed", "path", c.path, "err", err)
+			return protocol.RejectDeclined, errors.New("cannot check destination")
+		}
+	}
+	return 0, nil
 }

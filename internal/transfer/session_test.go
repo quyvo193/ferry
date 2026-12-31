@@ -92,9 +92,13 @@ func goNegotiate(p peer, local protocol.Hello, entries []protocol.Entry) <-chan 
 }
 
 func goAnswer(p peer, local protocol.Hello) <-chan ansResult {
+	return goAnswerVet(p, local, nil)
+}
+
+func goAnswerVet(p peer, local protocol.Hello, vet func(protocol.Offer) (uint16, error)) <-chan ansResult {
 	ch := make(chan ansResult, 1)
 	go func() {
-		offer, err := answerOffer(p.r, p.w, local)
+		offer, err := answerOffer(p.r, p.w, local, vet)
 		ch <- ansResult{offer, err}
 	}()
 	return ch
@@ -422,4 +426,47 @@ func TestEntryFromInfo(t *testing.T) {
 			t.Error("symlink was accepted")
 		}
 	})
+}
+
+func TestAnswerOfferVetRejects(t *testing.T) {
+	s, r := peerPair(t)
+	vet := func(protocol.Offer) (uint16, error) {
+		return protocol.RejectExists, errors.New("already exists")
+	}
+
+	neg := goNegotiate(s, helloA, []protocol.Entry{goodEntry})
+	ans := goAnswerVet(r, helloB, vet)
+
+	n, a := <-neg, <-ans
+
+	var rej *RejectedError
+	if !errors.As(n.err, &rej) {
+		t.Fatalf("negotiate err = %v, want *RejectedError", n.err)
+	}
+	if rej.Code != protocol.RejectExists || rej.Message != "already exists" {
+		t.Errorf("reject = %+v, want code %d and message %q", rej, protocol.RejectExists, "already exists")
+	}
+	if a.err == nil {
+		t.Error("answerOffer returned nil error after vet rejected")
+	}
+}
+
+func TestAnswerOfferVetAccepts(t *testing.T) {
+	s, r := peerPair(t)
+	called := false
+	vet := func(o protocol.Offer) (uint16, error) {
+		called = true
+		return 0, nil
+	}
+
+	neg := goNegotiate(s, helloA, []protocol.Entry{goodEntry})
+	ans := goAnswerVet(r, helloB, vet)
+
+	n, a := <-neg, <-ans
+	if n.err != nil || a.err != nil {
+		t.Fatalf("negotiate=%v answerOffer=%v", n.err, a.err)
+	}
+	if !called {
+		t.Error("vet was not called")
+	}
 }
