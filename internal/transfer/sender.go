@@ -12,7 +12,6 @@ import (
 )
 
 type Sender struct {
-	BufSize int
 }
 
 // Placeholder identity until pairing arrives in M4.
